@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.env
+movies.db
+_static/*.html

@@ -107,3 +107,4 @@ def update_movie(title, rating):
     movies[title]["rating"] = rating
     save_movies(movies)
     print(RED + f"Rating for '{title}' is updated to {rating}.")
+

@@ -2,13 +2,35 @@ import movie_storage_sql as storage
 import statistics
 import random
 import matplotlib.pyplot as plt
-import filter_movies
 import movie_fetcher
+
+"""
+Movie Management Application with Database Support.
+
+This program provides a command-line interface for managing personal movie collections.
+It supports full CRUD operations (Create, Read, Update, Delete), statistical analysis,
+and random selection of movies. Movie data is fetched dynamically from the OMDb REST API.
+
+Features:
+- Multi-user support: each user maintains a separate movie library
+- Persistent storage using SQLite
+- Automatic poster and metadata retrieval via OMDb API
+- Statistics: average, median, best/worst rated movies
+- Website generation for each user's collection
+- Responsive menu-driven interface
+
+Usage:
+Upon launch, users can select or create a profile. All actions are performed via a numbered menu.
+"""
+
 
 RED = "\033[91m"
 BLUE = "\033[94m"
+GREEN = "\033[92m"
 MAXRATING = 10
 MINRATING = 1
+active_user = None  # stores (id, name)
+
 
 def display_menu():
     print(BLUE + "\n********** My Movies Database **********")
@@ -23,7 +45,7 @@ def display_menu():
     print("7. Search movie")
     print("8. Movies sorted by rating/year")
     print("9. Generate website")
-    print("10. Filter movies by rating/year")
+    print("10. Switch user")
 
 def get_choice():
     while True:
@@ -37,7 +59,7 @@ def get_choice():
             print(RED + "Invalid input! Please enter a number.")
 
 def list_movies():
-    movies = storage.list_movies()
+    movies = storage.list_movies_by_user(active_user[0])
     if not movies:
         print(RED + "No movies found.")
     else:
@@ -48,8 +70,15 @@ def list_movies():
 def add_new_movie():
     title = input("Enter movie title: ").strip()
     data = movie_fetcher.fetch_movie_data(title)
+    print(BLUE + "Bin in add_new_movie")
     if not data:
         print(RED + "Could not fetch movie data.")
+        return
+
+    # check if the movie is alreaday in database for this user
+    print(BLUE + "Active User = " + active_user[1])
+    if storage.movie_exists_for_user(data["title"], active_user[0]):
+        print(RED + f"'{data['title']}' is already in your collection.")
         return
 
     print(f"\nFetched from OMDb:")
@@ -60,14 +89,20 @@ def add_new_movie():
 
     confirm = input("Add this movie to database? (y/n): ").lower()
     if confirm == "y":
-        storage.add_movie(data["title"], data["year"], data["rating"], data["poster_url"])
+        storage.add_movie(data["title"], data["year"], data["rating"], data["poster_url"], active_user[0])
+
 
 def delete_movie():
     title = input("Enter movie title to delete: ").strip()
     if not title:
         print(RED + "Movie title cannot be empty.")
         return
-    storage.delete_movie(title)
+    success = storage.delete_movie(title,active_user[0])
+    if success:
+        print(GREEN + f"Movie '{title}' was deleted from {active_user[1]}'s collection.")
+    else:
+        print(RED + f"Movie '{title}' not found in {active_user[1]}'s collection.")
+
 
 def update_movie_rating():
     title = input("Enter movie title to update: ").strip()
@@ -77,14 +112,14 @@ def update_movie_rating():
     try:
         rating = float(input("Enter new rating (1–10): "))
         if MINRATING <= rating <= MAXRATING:
-            storage.update_movie(title, rating)
+            storage.update_movie(title, rating, active_user[0])
         else:
             print(RED + "Rating must be between 1 and 10.")
     except ValueError:
         print(RED + "Rating must be a valid number.")
 
 def statistic():
-    movies = storage.list_movies()
+    movies = storage.list_movies_by_user(active_user[0])
     if not movies:
         print(RED + "No movies found.")
         return
@@ -106,7 +141,7 @@ def statistic():
         print(f"  - {title} ({movies[title]['rating']})")
 
 def printout_random_movie():
-    movies = storage.list_movies()
+    movies = storage.list_movies_by_user(active_user[0])
     if not movies:
         print(RED + "No movies found.")
         return
@@ -114,7 +149,7 @@ def printout_random_movie():
     print(f"Random movie: {title}, rating {data['rating']}")
 
 def search_movies():
-    movies = storage.list_movies()
+    movies = storage.list_movies_by_user(active_user[0])
     query = input("Enter movie name or part of title: ").strip().lower()
     results = {t: d for t, d in movies.items() if query in t.lower()}
     if results:
@@ -125,7 +160,7 @@ def search_movies():
         print(RED + "No matching movies found.")
 
 def sorted_movies():
-    movies = storage.list_movies()
+    movies = storage.list_movies_by_user(active_user[0])
     if not movies:
         print(RED + "No movies found.")
         return
@@ -150,7 +185,7 @@ def sorted_movies():
         print(f"{title}, year: {data['year']}, rating: {data['rating']}")
 
 def create_and_save_rating_histogram():
-    movies = storage.list_movies()
+    movies = storage.list_movies(active_user[0])
     if not movies:
         print(RED + "No movies found.")
         return
@@ -165,7 +200,39 @@ def create_and_save_rating_histogram():
     plt.savefig(file_name)
     print(f"Histogram saved as {file_name}")
 
+
+def select_user():
+    users = storage.get_all_users()
+    print("Select a user:")
+    for i, user in enumerate(users, start=1):
+        print(f"{i}. {user}")
+    print(f"{len(users)+1}. Create new user")
+
+    while True:
+        try:
+            choice = int(input("Enter choice: "))
+            if 1 <= choice <= len(users):
+                name = users[choice - 1]
+                user_id = storage.get_user_id(name)
+                return (user_id, name)
+            elif choice == len(users) + 1:
+                name = input("Enter new username: ").strip()
+                if not name:
+                    print(RED + "Username cannot be empty.")
+                    continue
+                user_id = storage.create_user(name)
+                return (user_id, name)
+            else:
+                print(RED + f"Please enter a number between 1 and {len(users)+1}.")
+        except ValueError:
+            print(RED + "Invalid input! Please enter a number.")
+
+
+
 def main():
+    global active_user
+    active_user = select_user()
+
     while True:
         display_menu()
         choice = get_choice()
@@ -187,9 +254,10 @@ def main():
             sorted_movies()
         elif choice == 9:
             import generate_website
-            generate_website.generate_index_page()
+            generate_website.generate_index_page(active_user[0], active_user[1])
         elif choice == 10:
-            filter_movies.filter_movies()
+            active_user = select_user()
+            print(GREEN + f"Switched to user: {active_user[1]}")
         elif choice == 0:
             print("Bye!")
             break
